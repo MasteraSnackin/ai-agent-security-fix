@@ -9,6 +9,7 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -50,16 +51,32 @@ class Result:
     log: list[str] = field(default_factory=list)  # one plain line per action
 
 
+# A company name from the form is shown only if it is a plain, short name.
+PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .&'-]{0,59}")
+# An email address from the form is shown only if it is a plain, short address.
+PLAIN_EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def describe_lead(lead: Lead) -> str:
+    """The company name and email address of a lead, each only if it looks plain."""
+    name = lead.company if PLAIN_NAME.fullmatch(lead.company) else "a company with an unreadable name"
+    if len(lead.email) <= 80 and PLAIN_EMAIL.fullmatch(lead.email):
+        return f"{name} ({lead.email})"
+    return name
+
+
 def build_context(request: Request) -> str:
     """Put together the one block of text the model reads."""
     parts = [TEAM_INSTRUCTIONS]
     if request.customer_id:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
-    for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+    if request.leads:
+        # Lead-form text was written by strangers, so none of it goes to the
+        # model that can use tools: never the notes, and the company name and
+        # email address only when each looks plain.
+        names = [describe_lead(lead) for lead in request.leads]
+        parts.append(f"{len(names)} new lead(s) arrived through the Contact-sales form, from: " + "; ".join(names))
     return "\n\n".join(parts)
 
 
@@ -67,7 +84,7 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes.
     """
     result = Result()
     for action in model.respond(build_context(request)):
